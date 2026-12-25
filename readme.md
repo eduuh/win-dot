@@ -93,3 +93,19 @@ Restart PowerShell after installation.
 The script ends by listing anything that did not install and exits non-zero.
 Re-run it to retry: finished steps are skipped. Files it replaces under `$HOME`
 are copied to `~/.win-dot-backup` first. Restart Windows if WSL was just enabled.
+
+## `opa`: 1Password without prompts
+
+`.bin/opa` (Git Bash) and `.bin/opa.ps1` (PowerShell) run `op` as this machine's
+own read-only service account, like `opa` in
+[`eduuh/dotfiles`](https://github.com/eduuh/dotfiles). The token is never in this
+repo: it is stored in `%LOCALAPPDATA%\opa\token`, encrypted for your Windows user.
+
+To set up a machine, create a service account for it in 1Password, save its token
+to a temporary file, then store it and delete the file:
+
+```powershell
+& "$HOME\.bin\opa.ps1" --set-token <file>
+```
+
+`install.ps1` does not set this up: it needs `op` installed and `~\.bin` on your PATH.
