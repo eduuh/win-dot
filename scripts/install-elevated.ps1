@@ -13,6 +13,7 @@ Start-Transcript -Path $LogPath -Force | Out-Null
 
 try {
     & "$PSScriptRoot\win.ps1"
+    $windowsExit = $LASTEXITCODE
 
     foreach ($package in ($Packages -split ',' | Where-Object { $_ })) {
         Write-Host "==> Installing $package..." -ForegroundColor Cyan
@@ -22,3 +23,5 @@ try {
 } finally {
     Stop-Transcript | Out-Null
 }
+# Packages are checked by the caller; this reports the Windows features.
+exit $windowsExit

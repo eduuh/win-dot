@@ -82,6 +82,13 @@ function Test-ScoopPackage($name) {
     [bool](scoop list 6>$null | Where-Object { $_.Name -eq $name })
 }
 
+function Test-WindowsSetup {
+    $devMode = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+    # InstallState 1 is "enabled"
+    $features = @(Get-CimInstance Win32_OptionalFeature -Filter "InstallState=1 AND (Name='VirtualMachinePlatform' OR Name='Microsoft-Windows-Subsystem-Linux')")
+    $devMode -eq 1 -and $features.Count -eq 2
+}
+
 function Install-ScoopPackage($package) {
     $name = $package -replace '^[^/]+/', ''
     if (Test-ScoopPackage $name) {
@@ -155,9 +162,9 @@ $machinePackages = @(
 
 $missing = @($machinePackages | Where-Object { -not (Test-WingetPackage $_) })
 $elevatedLog = Join-Path $env:TEMP "win-dot-elevated.log"
-Write-Status "Approve the Administrator prompt to set up WSL, Developer Mode and $($missing.Count) package(s)" "Yellow"
 $elevated = $null
-try {
+if ($missing -or -not (Test-WindowsSetup)) { try {
+    Write-Status "Approve the Administrator prompt to set up WSL, Developer Mode and $($missing.Count) package(s)" "Yellow"
     $elevated = Start-Process powershell.exe -Verb RunAs -PassThru -ArgumentList @(
         "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", "`"$PSScriptRoot\install-elevated.ps1`"",
@@ -167,13 +174,14 @@ try {
 } catch {
     Write-Status "Administrator setup did not start: $_" "Yellow"
     $failed += "Administrator setup (WSL, Developer Mode)"
-}
+} }
 
 # Windows Installer runs one install at a time, so wait before the next batch.
 if ($elevated) {
     Write-Status "Waiting for the Administrator window to finish..."
     $elevated.WaitForExit()
     Write-Status "Administrator log: $elevatedLog"
+    if ($elevated.ExitCode -ne 0) { $failed += "Windows features for WSL (restart, then retry)" }
 }
 
 foreach ($pkg in $userPackages) {
