@@ -1,0 +1,2 @@
+# Run by Git Bash, which rejects CRLF.
+.bin/opa text eol=lf

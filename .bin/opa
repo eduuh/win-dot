@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# opa - `op` as this machine's agent service account, so it never prompts.
+# Windows (Git Bash) counterpart of dotfiles' .bin/opa; opa.ps1 is the PowerShell one.
+# Token: %LOCALAPPDATA%\opa\token, encrypted with DPAPI for this Windows user.
+# Store or replace it with: opa.ps1 --set-token <file holding the token>
+set -euo pipefail
+
+token=$(pwsh -NoProfile -NonInteractive -File "$(cygpath -w "$HOME/.bin/opa.ps1")" --print-token | tr -d '\r\n') || exit 1
+[ -n "$token" ] || exit 1
+
+# MSYS would otherwise rewrite op:// references as Windows paths.
+MSYS2_ARG_CONV_EXCL='*' OP_SERVICE_ACCOUNT_TOKEN=$token exec op "$@"
