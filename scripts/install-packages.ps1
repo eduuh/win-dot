@@ -77,54 +77,37 @@ function Install-ProfileStubs {
     }
 }
 
+function Test-ScoopPackage($name) {
+    # `scoop list <name>` is a regex search, so match the name exactly.
+    [bool](scoop list 6>$null | Where-Object { $_.Name -eq $name })
+}
+
+function Test-WindowsSetup {
+    $devMode = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+    # InstallState 1 is "enabled"
+    $features = @(Get-CimInstance Win32_OptionalFeature -Filter "InstallState=1 AND (Name='VirtualMachinePlatform' OR Name='Microsoft-Windows-Subsystem-Linux')")
+    $devMode -eq 1 -and $features.Count -eq 2
+}
+
 function Install-ScoopPackage($package) {
-    try {
-        $pkgName = $package -replace '^[^/]+/', ''
-        if (scoop list $pkgName 2>$null) {
-            Write-Status "$pkgName already installed" "Green"
-            return $true
-        }
-
-        Write-Status "Installing $package..."
-        scoop install $package *>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            Write-Status "Installed $package" "Green"
-            return $true
-        } else {
-            Write-Status "Failed to install $package (exit code: $LASTEXITCODE)" "Yellow"
-            return $false
-        }
+    $name = $package -replace '^[^/]+/', ''
+    if (Test-ScoopPackage $name) {
+        Write-Status "$name already installed" "Green"
+        return
     }
-    catch {
-        Write-Status "Error installing $package`: $_" "Yellow"
-        return $false
-    }
+    Write-Status "Installing $package..."
+    try { scoop install $package *>&1 | Out-Host } catch { Write-Status "$package`: $_" "Yellow" }
 }
 
-function Install-WingetPackage($package) {
-    try {
-        Write-Status "Checking $package..."
-        $installed = winget list --id $package --exact 2>$null
-        if ($installed -match $package) {
-            Write-Status "$package already installed" "Green"
-            return $true
-        }
-
-        Write-Status "Installing $package..."
-        winget install --id $package --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity
-        if ($LASTEXITCODE -eq 0) {
-            Write-Status "Installed $package" "Green"
-            return $true
-        } else {
-            Write-Status "Failed to install $package (exit code: $LASTEXITCODE)" "Yellow"
-            return $false
-        }
-    }
-    catch {
-        Write-Status "Error installing $package`: $_" "Yellow"
-        return $false
-    }
+function Test-WingetPackage($id) {
+    $listed = winget list --id $id --exact --accept-source-agreements --disable-interactivity
+    [bool]($listed -match [regex]::Escape($id))
 }
+
+$failed = @()
+
+# Needs nothing below, so an interrupted run still leaves a working shell.
+Install-ProfileStubs
 
 # Scoop Packages
 Write-Status "Setting up Scoop buckets..."
@@ -149,50 +132,75 @@ $scoopPackages = @(
     # tmux and nvim). The fallback, clip.exe plus PowerShell, takes 0.8s a paste; win32yank 0.1s.
     "win32yank"
 )
-$scoopFailed = @()
 foreach ($tool in $scoopPackages) {
-    if (-not (Install-ScoopPackage $tool)) {
-        $scoopFailed += $tool
-    }
+    Install-ScoopPackage $tool
+    if (-not (Test-ScoopPackage ($tool -replace '^[^/]+/', ''))) { $failed += $tool }
 }
 
 # Winget Packages
-Write-Host "Installing Winget packages..."
-$wingetPackages = @(
-    "glzr-io.glazewm",
-    "glzr-io.zebar",
+Write-Status "Installing Winget packages..."
+# Installed for the current user, without Administrator.
+$userPackages = @(
     "Microsoft.PowerToys",
     "Microsoft.PowerShell.Preview",
+    "aristocratos.btop4win",
+    # psmux: tmux-compatible terminal multiplexer for Windows
+    "marlocarlo.psmux"
+)
+# Installed for the whole machine. These share one elevated window: run one by
+# one, each installer stops the script at its own approval prompt.
+$machinePackages = @(
+    "glzr-io.glazewm",
+    "glzr-io.zebar",
     "Microsoft.DotNet.SDK.9",
     "Microsoft.DotNet.DesktopRuntime.9",
     "Microsoft.DotNet.AspNetCore.6",
     "Microsoft.DotNet.DesktopRuntime.6",
-    "Microsoft.DotNet.AspNetCore.6",
     "DEVCOM.JetBrainsMonoNerdFont",
-    "Microsoft.AzureCLI",
-    "aristocratos.btop4win"
+    "Microsoft.AzureCLI"
 )
 
-$wingetFailed = @()
-foreach ($pkg in $wingetPackages) {
-    if (-not (Install-WingetPackage $pkg)) {
-        $wingetFailed += $pkg
-    }
+$missing = @($machinePackages | Where-Object { -not (Test-WingetPackage $_) })
+$elevatedLog = Join-Path $env:TEMP "win-dot-elevated.log"
+$elevated = $null
+if ($missing -or -not (Test-WindowsSetup)) { try {
+    Write-Status "Approve the Administrator prompt to set up WSL, Developer Mode and $($missing.Count) package(s)" "Yellow"
+    $elevated = Start-Process powershell.exe -Verb RunAs -PassThru -ArgumentList @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", "`"$PSScriptRoot\install-elevated.ps1`"",
+        "-Packages", "`"$($missing -join ',')`"",
+        "-LogPath", "`"$elevatedLog`""
+    )
+} catch {
+    Write-Status "Administrator setup did not start: $_" "Yellow"
+    $failed += "Administrator setup (WSL, Developer Mode)"
+} }
+
+# Windows Installer runs one install at a time, so wait before the next batch.
+if ($elevated) {
+    Write-Status "Waiting for the Administrator window to finish..."
+    $elevated.WaitForExit()
+    Write-Status "Administrator log: $elevatedLog"
+    if ($elevated.ExitCode -ne 0) { $failed += "Windows features for WSL (restart, then retry)" }
 }
 
-# Microsoft.PowerShell.Preview's installer ships a buggy PATH entry
-# (`...\7-preview\preview` — a non-existent subdir).  Add the correct dir
-# to the User PATH so `pwsh` is resolvable without a logoff.
-$pwshDir = "C:\Program Files\PowerShell\7-preview"
-if (Test-Path (Join-Path $pwshDir 'pwsh.exe')) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (($userPath -split ';') -notcontains $pwshDir) {
-        $newPath = if ($userPath) { "$userPath;$pwshDir" } else { $pwshDir }
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-        $env:Path = "$env:Path;$pwshDir"
-        Write-Host "Added '$pwshDir' to User PATH" -ForegroundColor Green
+foreach ($pkg in $userPackages) {
+    if (Test-WingetPackage $pkg) {
+        Write-Status "$pkg already installed" "Green"
+        continue
     }
+    Write-Status "Installing $pkg (large downloads can look idle)..."
+    winget install --id $pkg --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
 }
+
+# Judge by what is installed, not by exit codes: installers also return
+# non-zero for "restart needed" and "already installed".
+foreach ($pkg in $userPackages + $machinePackages) {
+    if (-not (Test-WingetPackage $pkg)) { $failed += $pkg }
+}
+
+# New tools are on the persisted PATH, not in this process yet.
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 
 # Azure Authentication CLI
 Write-Host "Installing Azure Authentication CLI..."
@@ -208,66 +216,25 @@ try {
 }
 catch {
     Write-Host "Warning: could not install Azure Authentication CLI: $_" -ForegroundColor Yellow
-}
-
-# PSMUX - tmux-compatible terminal multiplexer for Windows
-Write-Host "Installing PSMUX (modern psmux 3.x with .tmux.conf support)..."
-try {
-    # If an old standalone install exists from earlier versions, clean it up.
-    $legacyInstallDir = "$env:LOCALAPPDATA\psmux"
-    if (Test-Path "$legacyInstallDir\psmux.exe") {
-        $legacyVersion = (& "$legacyInstallDir\psmux.exe" version 2>&1 | Out-String)
-        if ($legacyVersion -match 'psmux 0\.') {
-            Write-Host "Removing legacy psmux 0.x install..." -ForegroundColor Yellow
-            Get-Process -Name psmux, pmux, tmux -ErrorAction SilentlyContinue |
-                ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-            Remove-Item -Recurse -Force $legacyInstallDir -ErrorAction SilentlyContinue
-
-            $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-            $cleaned = ($userPath -split ';' | Where-Object { $_ -and ($_ -notlike "*\psmux*") }) -join ';'
-            [Environment]::SetEnvironmentVariable('Path', $cleaned, 'User')
-            $env:Path = ($env:Path -split ';' | Where-Object { $_ -and ($_ -notlike "*\psmux*") }) -join ';'
-        }
-    }
-
-    winget install --id marlocarlo.psmux --source winget `
-        --accept-source-agreements --accept-package-agreements --silent
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "Installed PSMUX" -ForegroundColor Green
-    } else {
-        Write-Host "Warning: psmux install exited with code $LASTEXITCODE" -ForegroundColor Yellow
-    }
-}
-catch {
-    Write-Host "Warning: Failed to install PSMUX: $_" -ForegroundColor Yellow
+    $failed += "Azure Authentication CLI"
 }
 
 # Azure CLI Extensions
 Write-Host "Installing Azure CLI extensions..."
 if (Get-Command az -ErrorAction SilentlyContinue) {
-    try {
-        az extension add --name azure-devops --yes 2>&1 | Out-Host
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "Installed Azure DevOps extension" -ForegroundColor Green
-        } else {
-            Write-Host "Warning: Failed to install Azure DevOps extension" -ForegroundColor Yellow
-        }
-    }
-    catch {
-        Write-Host "Warning: Error installing Azure DevOps extension: $_" -ForegroundColor Yellow
-    }
+    # az prints warnings on stderr, which 5.1 treats as fatal under "Stop".
+    $ErrorActionPreference = "Continue"
+    az extension add --name azure-devops --yes
+    if ($LASTEXITCODE -ne 0) { $failed += "Azure DevOps extension" }
+    $ErrorActionPreference = "Stop"
 } else {
-    Write-Host "Azure CLI not found, skipping extension installation" -ForegroundColor Yellow
+    $failed += "Azure DevOps extension (Azure CLI not found)"
 }
 
-Write-Host "✅ Package installation complete."
-
-# ---------------------------------------------------------------------------
-# Install PowerShell profile stubs at the runtime-resolved $PROFILE paths.
-# We never track $PROFILE files in the repo: their path depends on whether
-# OneDrive Known Folder Move is redirecting Documents, the tenant name, and
-# the PowerShell host (pwsh 7 vs Windows PowerShell 5.1). Instead, we write
-# a tiny dot-source stub on each machine that points at the canonical
-# ~/.config/powershell/profile.ps1, which IS tracked in this repo.
-# ---------------------------------------------------------------------------
-Install-ProfileStubs
+if ($failed) {
+    Write-Host "Not installed: $($failed -join ', ')" -ForegroundColor Red
+    Write-Host "Re-run this script to retry; finished steps are skipped." -ForegroundColor Yellow
+    exit 1
+}
+Write-Host "Package installation complete." -ForegroundColor Green
+exit 0

@@ -1,4 +1,4 @@
-Set-PSReadlineOption -EditMode vi -BellStyle None
+﻿Set-PSReadlineOption -EditMode vi -BellStyle None
 
 $env:XDG_CONFIG_HOME = "$HOME\.config"
 

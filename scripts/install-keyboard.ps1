@@ -1,4 +1,4 @@
-# Keyflow Keyboard Setup Script
+﻿# Keyflow Keyboard Setup Script
 # Downloads & installs:
 #   1. The Interception kernel driver (requires admin + reboot)
 #   2. The latest Keyflow release from github.com/eduuh/keyflow

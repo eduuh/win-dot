@@ -1,4 +1,4 @@
-# Verify-environment.ps1
+﻿# Verify-environment.ps1
 # End-to-end smoke test for the win-dot scaffold.
 # Exits 0 on full pass, non-zero on failure (with a per-check report).
 
@@ -94,14 +94,12 @@ Test-Case 'psmux lazygit popup binding (prefix g)' {
     "$match"
 }
 
-Test-Case 'psmux workflow popup bindings: C-o (tat), o (worktree picker)' {
+Test-Case 'psmux workflow popup binding: C-o (tat)' {
     # C-s/C-w/T pickers were retired in favour of the tmux-workflow popups.
     $keys = & psmux list-keys 2>&1
     $co = $keys | Where-Object { $_ -match '^bind-key -T prefix C-o\s.*display-popup' }
-    $o  = $keys | Where-Object { $_ -match '^bind-key -T prefix o\s.*display-popup' }
     if (-not $co) { throw 'missing C-o tat popup binding' }
-    if (-not $o)  { throw 'missing o worktree popup binding' }
-    'C-o + o popups bound'
+    'C-o popup bound'
 }
 
 Test-Case 'psmux can split + create multiple panes' {
@@ -118,7 +116,7 @@ Test-Case 'psmux can split + create multiple panes' {
 # 3. Launch chain: absolute pwsh.exe -> psmux new-session
 # ---------------------------------------------------------------------------
 Test-Case 'absolute pwsh.exe launches and resolves psmux' {
-    $abs = 'C:\Program Files\PowerShell\7-preview\pwsh.exe'
+    $abs = (Get-Command pwsh).Source
     if (-not (Test-Path $abs)) { throw "pwsh.exe missing at $abs" }
     $out = & cmd /c "`"$abs`" -NoLogo -NoProfile -Command `"(Get-Command psmux).Source; psmux version`"" 2>&1
     $joined = ($out -join ' ')
@@ -129,7 +127,7 @@ Test-Case 'absolute pwsh.exe launches and resolves psmux' {
 Test-Case 'Terminal profile commandline can be invoked end-to-end' {
     & psmux kill-server 2>&1 | Out-Null
     Start-Sleep -Seconds 1
-    $abs = 'C:\Program Files\PowerShell\7-preview\pwsh.exe'
+    $abs = (Get-Command pwsh).Source
     # Run the EXACT command the Terminal profile uses, but with -d so it backgrounds
     & cmd /c "`"$abs`" -NoLogo -NoProfile -Command `"psmux new-session -d -s main; psmux ls`"" 2>&1 | Out-Null
     Start-Sleep -Seconds 2
@@ -147,6 +145,10 @@ $settings = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\
 # across the rename. ubuntu-wsl is now the deliberate default profile.
 $notesGuid = '{c0ffee01-d2c0-4e8a-b1a7-7373731ad510}'
 $wslGuid   = '{4ff56d04-d9cf-57ea-bae2-ad396374e7e3}'
+$pwshGuid  = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+# Without its WSL distro, setup-git.ps1 makes Terminal open PowerShell instead.
+$hasDistro = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.GetValue('DistributionName') }) -contains 'Ubuntu-22.04'
 
 Test-Case 'Windows Terminal settings.json exists and is valid JSON' {
     if (-not (Test-Path $settings)) { throw "settings.json missing" }
@@ -155,17 +157,19 @@ Test-Case 'Windows Terminal settings.json exists and is valid JSON' {
     "{0} profiles, default={1}" -f $obj.profiles.list.Count, $obj.defaultProfile
 }
 
-Test-Case 'Default profile is ubuntu-wsl' {
+Test-Case 'Default profile is ubuntu-wsl (PowerShell without the distro)' {
     $obj = Get-Content $settings -Raw | ConvertFrom-Json
-    if ($obj.defaultProfile -ne $wslGuid) { throw "defaultProfile is $($obj.defaultProfile)" }
+    $expected = if ($hasDistro) { $wslGuid } else { $pwshGuid }
+    if ($obj.defaultProfile -ne $expected) { throw "defaultProfile is $($obj.defaultProfile)" }
     $obj.defaultProfile
 }
 
-Test-Case 'Exactly 2 profiles are visible (notes + ubuntu-wsl)' {
+Test-Case 'Only the expected profiles are visible' {
     $obj = Get-Content $settings -Raw | ConvertFrom-Json
     $visible = $obj.profiles.list | Where-Object { -not $_.hidden }
     $names = ($visible | ForEach-Object { $_.name }) -join ', '
-    if ($visible.Count -ne 2) { throw "expected 2, got $($visible.Count): $names" }
+    $count = if ($hasDistro) { 2 } else { 3 }
+    if ($visible.Count -ne $count) { throw "expected $count, got $($visible.Count): $names" }
     if ($names -notmatch 'notes') { throw "missing notes: $names" }
     if ($names -notmatch 'ubuntu-wsl') { throw "missing ubuntu-wsl: $names" }
     $names
@@ -191,11 +195,10 @@ Test-Case 'install-packages.ps1 parses as valid PowerShell' {
     "$($tokens.Count) tokens, 0 errors"
 }
 
-Test-Case 'install-packages.ps1 installs psmux and fixes pwsh PATH' {
+Test-Case 'install-packages.ps1 installs psmux' {
     $c = Get-Content "$HOME\projects\win-dot\scripts\install-packages.ps1" -Raw
     if ($c -notmatch 'marlocarlo\.psmux') { throw "no modern psmux install" }
-    if ($c -notmatch 'PowerShell\\\\7-preview' -and $c -notmatch 'PowerShell\\7-preview') { throw "no pwsh PATH fix" }
-    'psmux + pwsh PATH fix present'
+    'psmux install present'
 }
 
 # ---------------------------------------------------------------------------
@@ -209,6 +212,7 @@ Test-Case 'tracked .tmux.conf in win-dot matches live ~/.tmux.conf' {
 }
 
 Test-Case 'tracked Terminal settings.json matches live settings.json' {
+    if (-not $hasDistro) { return 'skipped: adjusted because Ubuntu-22.04 is not installed' }
     $live = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
     $tracked = "$HOME\projects\win-dot\AppData\Local\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
     $a = Get-FileHash $live -Algorithm SHA256

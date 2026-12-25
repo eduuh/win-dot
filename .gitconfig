@@ -11,14 +11,14 @@
 [core]
 	autocrlf = input
 
-# GitHub CLI credential helper (Windows install path)
+# GitHub CLI credential helper. Found on PATH: Scoop and winget install gh in different places.
 [credential "https://github.com"]
 	helper = 
-	helper = !'C:\\Program Files\\GitHub CLI\\gh.exe' auth git-credential
+	helper = !gh auth git-credential
 
 [credential "https://gist.github.com"]
 	helper = 
-	helper = !'C:\\Program Files\\GitHub CLI\\gh.exe' auth git-credential
+	helper = !gh auth git-credential
 
 # Per-machine private overrides (work identity, Azure DevOps creds, tenant IDs).
 # Kept untracked; create ~/.gitconfig.local on each machine that needs it.

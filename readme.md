@@ -83,14 +83,13 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 # 3. Download win-dot — skip if the WSL dotfiles setup already cloned it here
 git clone https://github.com/eduuh/win-dot.git $HOME\projects\win-dot
 
-# 4. Configure Windows (opens an Administrator prompt)
-& "$HOME\projects\win-dot\scripts\run.ps1"
-
-# 5. Install packages in this non-Administrator window
+# 4. Set everything up: dotfiles, Git identity, packages, WSL and Developer Mode.
+#    Approve the one Administrator prompt.
 & "$HOME\projects\win-dot\scripts\install.ps1"
-
-# 6. Set up the dot command — checks this clone out over $HOME
-& "$HOME\projects\win-dot\scripts\setup-git.ps1"
 ```
 
 Restart PowerShell after installation.
+
+The script ends by listing anything that did not install and exits non-zero.
+Re-run it to retry: finished steps are skipped. Files it replaces under `$HOME`
+are copied to `~/.win-dot-backup` first. Restart Windows if WSL was just enabled.
