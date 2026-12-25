@@ -133,19 +133,19 @@ Only two profiles are visible — the rest are auto-discovered by Terminal and h
 - **`powershell-tmux`** (default) → `pwsh -NoLogo -NoExit -File "%USERPROFILE%\.config\tmux\start-main.ps1"`
 - **`ubuntu-wsl`** → the WSL 2 distro
 
-`pwsh` is invoked via **absolute path** (`C:\Program Files\PowerShell\7-preview\pwsh.exe`) to dodge a known bug in the `Microsoft.PowerShell.Preview` winget package: it appends a non-existent `...\7-preview\preview` subdir to the Machine PATH, so plain `pwsh.exe` lookup fails with `0x80070002`. The installer also fixes the User PATH defensively.
+If the distro those settings start is not installed, `setup-git.ps1` makes Terminal open PowerShell in the live copy. It does the same kind of adjustment to `.wslconfig` when its memory cap exceeds the machine's RAM. Both show up in `dot status`; do not commit them.
 
 ---
 
 ## Why `Microsoft.PowerShell.Preview`?
 
-It's not strictly required; you could use the stable `Microsoft.PowerShell` package. Preview is pinned so that new pwsh features land here first. If you'd rather track stable, swap the ID in `scripts/install-packages.ps1` and remove the `7-preview` PATH-fix block.
+It's not strictly required; you could use the stable `Microsoft.PowerShell` package. Preview is pinned so that new pwsh features land here first. If you'd rather track stable, swap the ID in `scripts/install-packages.ps1`.
 
 ---
 
 ## Verification
 
-`scripts/verify-environment.ps1` is a 25-check smoke suite. Run it after `install-packages.ps1` to catch drift:
+`scripts/verify-environment.ps1` is a smoke suite. Run it after `install-packages.ps1` to catch drift:
 
 ```powershell
 pwsh -NoProfile -File .\scripts\verify-environment.ps1
