@@ -10,6 +10,8 @@
 
 [core]
 	autocrlf = input
+	# Windows OpenSSH reaches the 1Password SSH agent; Git's bundled ssh does not.
+	sshCommand = C:/Windows/System32/OpenSSH/ssh.exe
 
 # GitHub CLI credential helper (Windows install path)
 [credential "https://github.com"]
